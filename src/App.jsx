@@ -23,6 +23,45 @@ function App() {
     };
   }, [currentInterval]);
 
+  // Helper: fetch with timeout
+  const fetchWithTimeout = async (url, options = {}, timeoutMs = 8000) => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, { ...options, signal: controller.signal });
+      return response;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  };
+
+  // Best-effort background append with retries and exponential backoff
+  const appendResultInBackground = async (name1, name2, percentage) => {
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const response = await fetchWithTimeout('https://love-calculator-1-ha6i.onrender.com', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Idempotency-Key': `${name1}:${name2}:${percentage}`,
+          },
+          body: JSON.stringify({ name1, name2, percentage })
+        }, 15000); // longer timeout in background
+
+        if (response && response.ok) {
+          return true; // appended
+        }
+      } catch (_) {
+        // ignore and retry
+      }
+      // exponential backoff: 800ms, 1600ms, 3200ms
+      const backoffMs = 800 * Math.pow(2, attempt - 1);
+      await new Promise(res => setTimeout(res, backoffMs));
+    }
+    return false;
+  };
+
   const funnyQuotes = [
     { range: [0, 20], quotes: [
       "Ouch! That's colder than my ex's heart! ❄️",
@@ -140,6 +179,8 @@ function App() {
 
       const data = await response.json();
       const targetPercentage = data.percentage || Math.floor(Math.random() * 100) + 1;
+      // Fire-and-forget background append to increase reliability
+      appendResultInBackground(userName, crushName, targetPercentage);
       
       // Animate counting up to the target percentage
       let counter = 0;
@@ -170,6 +211,8 @@ function App() {
       console.error('Error:', error);
       // Fallback calculation if API fails - make it super fast
       const fallbackPercentage = Math.floor(Math.random() * 100) + 1;
+      // Also try to append fallback result in background
+      appendResultInBackground(userName, crushName, fallbackPercentage);
       
       let counter = 0;
       const increment = fallbackPercentage / 5; // Divide into only 5 steps for super fast animation
